@@ -742,6 +742,19 @@ mod tests {
     }
 
     #[test]
+    fn test_load_reference_genome_uppercases_soft_masked_bases() {
+        // hg19/hg38 soft-mask repeats in lowercase; the per-base lookups only
+        // accept A/C/G/T, so the loader must uppercase or those bases are skipped.
+        let fasta_path = "test_reference_softmasked.fa";
+        std::fs::write(fasta_path, ">chr1\nACGTacgtnN\n").unwrap();
+
+        let reference = load_reference_genome(fasta_path);
+        assert_eq!(reference.get("chr1").unwrap().as_slice(), b"ACGTACGTNN");
+
+        std::fs::remove_file(fasta_path).unwrap();
+    }
+
+    #[test]
     fn test_load_reference_genome_multiline_sequence() {
         // Create a FASTA with sequences spanning multiple lines
         let fasta_path = "test_reference_multiline.fa";

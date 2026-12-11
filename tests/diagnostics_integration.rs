@@ -600,3 +600,59 @@ fn integration_diagnostics_outputs_do_not_depend_on_region_size() {
         }
     }
 }
+
+/// Soft-masked (lowercase) reference bases -- repeats in hg19/hg38 -- must be
+/// treated like uppercase ones: same variants, same discounts, same tables.
+#[test]
+fn integration_diagnostics_soft_masked_reference_matches_uppercase() {
+    let temp_dir = unique_temp_dir("diagnostics_soft_masked");
+    let fixture_bam = temp_dir.join("input.bam");
+    let reference = synthetic_reference(6_000);
+    write_boundary_test_bam(&fixture_bam, &reference);
+    index::build(&fixture_bam, None, index::Type::Bai, 1).expect("failed to build BAM index");
+
+    // Lowercase 800..3200, which covers variant sites 950..3000.
+    let mut masked = reference.clone();
+    masked[800..3200].make_ascii_lowercase();
+
+    let binary = env!("CARGO_BIN_EXE_tasmanian-diagnostics");
+    let tables = ["variants", "inconsistencies", "opportunities", "discounts"];
+    let run = |name: &str, seq: &[u8]| -> Vec<Vec<String>> {
+        let out = temp_dir.join(name);
+        fs::create_dir_all(&out).unwrap();
+        let fa = out.join("reference.fa");
+        fs::write(&fa, format!(">chr1\n{}\n", String::from_utf8_lossy(seq))).unwrap();
+        let output = Command::new(binary)
+            .args(["-t", "2", "-q", "0", "--min-map-quality", "0"])
+            .args(["--genomic-threshold", "2", "--genomic-depth-threshold", "1"])
+            .arg("--variants-output")
+            .arg(out.join("variants.tsv"))
+            .arg("--inconsistencies-output")
+            .arg(out.join("inconsistencies.tsv"))
+            .arg("--opportunities-output")
+            .arg(out.join("opportunities.tsv"))
+            .arg("--discount-output")
+            .arg(out.join("discounts.tsv"))
+            .arg(&fixture_bam)
+            .arg(&fa)
+            .output()
+            .expect("failed to execute diagnostics binary");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        tables
+            .iter()
+            .map(|t| sorted_lines(&out.join(format!("{t}.tsv"))))
+            .collect()
+    };
+
+    let upper = run("upper", &reference);
+    let lower = run("masked", &masked);
+    for site in ["950", "1000", "1001", "1050", "2990", "3000"] {
+        assert!(
+            lower[0].iter().any(|l| l.split('\t').nth(1) == Some(site)),
+            "soft-masked variant {site} missing"
+        );
+    }
+    for (t, (a, b)) in tables.iter().zip(upper.iter().zip(lower.iter())) {
+        assert_eq!(a, b, "{t} differs between uppercase and soft-masked reference");
+    }
+}

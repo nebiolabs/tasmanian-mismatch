@@ -32,7 +32,11 @@ pub fn load_reference_genome(fasta_path: &str) -> ReferenceGenome {
     for result in reader.records() {
         let record = result.expect("Failed to read FASTA record");
         let chr_name = record.id().to_string();
-        let sequence = record.seq().to_vec(); // Vec<u8> = byte, not UTF-8 char (overhead)
+        // Uppercase once here: soft-masked (lowercase) repeats are ~50% of
+        // hg19/hg38, and the per-base lookups (base_to_char, CpG context)
+        // only accept A/C/G/T -- left lowercase, every read base over a
+        // repeat was silently skipped (no mismatch, no depth, no call).
+        let sequence = record.seq().to_ascii_uppercase(); // Vec<u8> = byte, not UTF-8 char (overhead)
         genome.insert(chr_name, sequence);
     }
 
